@@ -1,146 +1,209 @@
-import sys
-import os
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
 import numpy as np
-from sklearn.metrics import mutual_info_score
-from scipy.stats import wasserstein_distance
-import matplotlib.pyplot as plt
 
-# Path handling
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(os.path.join(BASE_DIR, '..'))
-from scmbn_phi.motors.lif.engine import LIFNetwork, phi_operator
+from scmbn_phi.motors import MotorOutput, align_outputs, load_motor_output
 
-# --- METRIC FUNCTIONS ---
 
-def calculate_dwell_times(spike_times, t_max):
-    """Compute inter-spike intervals (ISIs), the continuous equivalent of dwell time."""
-    if len(spike_times) < 2:
-        return np.array([t_max])
-    return np.diff(spike_times)
+def compute_motor_metrics(output: MotorOutput) -> dict[str, Any]:
+    """Calcula métricas intrínsecas de voltaje, espigas y proyección booleana Phi."""
+    voltages = np.asarray(output.voltages, dtype=float)
+    boolean_trace = np.asarray(output.boolean_trace, dtype=int)
 
-def calculate_boolean_dwell_times(b_vector, delta_t):
-    """Compute dwell time in discrete space (duration spent consecutively in state 0 or 1)."""
-    # Find indices where state transitions occur (0 -> 1 or 1 -> 0)
-    transitions = np.where(np.diff(b_vector) != 0)[0]
-    if len(transitions) == 0:
-        return np.array([len(b_vector) * delta_t])
-    
-    # State duration is the index difference multiplied by delta_t
-    durations = np.diff(np.concatenate(([0], transitions, [len(b_vector)]))) * delta_t
-    return durations
+    n_nodes, n_bins = boolean_trace.shape
+    node_active_fractions = (
+        np.mean(boolean_trace, axis=1).tolist() if n_bins > 0 else [0.0] * n_nodes
+    )
+    node_active_bins = (
+        np.sum(boolean_trace, axis=1).tolist() if n_bins > 0 else [0] * n_nodes
+    )
 
-def compute_metrics_for_topology(delta_t=10.0, lambda_p=0.05, naive_threshold=0.5):
-    """Run a simulation and return comparative metrics."""
-    T_MAX = 600.0
-    DT = 0.1
-    steps = int(T_MAX / DT)
-    params = {'tau_m': 20.0, 'v_reset': 0.0, 'theta': 1.0, 'R_m': 1.0}
-    net = LIFNetwork(n_nodes=4, params=params)
+    if output.spikes is not None:
+        spike_counts = [
+            int(np.asarray(output.spikes[i]).size) if i < len(output.spikes) else 0
+            for i in range(n_nodes)
+        ]
+    else:
+        spike_counts = [0] * n_nodes
 
-    # Simulation (condensed version of diamond_test.py)
-    v_history = np.zeros((4, steps))
-    for i, t in enumerate(np.linspace(0, T_MAX, steps)):
-        poisson_noise = np.random.random(size=4) < (lambda_p * DT)
-        net.v += poisson_noise * 0.1 
-        currents = np.zeros(4)
-        if (t % 120) < 5: currents[0] = 25.0
-        fired = net.step(t, DT, currents)
-        v_history[:, i] = net.v
-        
-        if fired[0]:
-            net.v[1] += 0.45; net.v[2] += 0.40
-        if fired[1]: net.v[3] += 0.45 
-        if fired[2]: net.v[3] += 0.45
+    has_recovery = output.recovery is not None
+    recovery_stats: dict[str, float] | None = None
+    if has_recovery and output.recovery is not None:
+        rec = np.asarray(output.recovery, dtype=float)
+        recovery_stats = {
+            "mean": float(np.mean(rec)),
+            "std": float(np.std(rec)),
+            "min": float(np.min(rec)),
+            "max": float(np.max(rec)),
+        }
 
-    # 1. Our Phi Operator (Integrator node n4)
-    b_phi = phi_operator(net.spikes[3], T_MAX, delta_t)
+    return {
+        "motor": output.motor,
+        "n_nodes": int(n_nodes),
+        "dt": float(output.dt),
+        "n_steps_voltage": int(voltages.shape[1]) if voltages.ndim == 2 else 0,
+        "n_bins_raw": int(n_bins),
+        "duration_ms_estimated": float(output.times[-1] + output.dt) if output.times.size > 0 else 0.0,
+        "active_fraction_raw": float(np.mean(boolean_trace)) if boolean_trace.size > 0 else 0.0,
+        "node_active_bins_raw": node_active_bins,
+        "node_active_fractions_raw": node_active_fractions,
+        "spike_counts": spike_counts,
+        "total_spikes": int(sum(spike_counts)),
+        "voltage_stats": {
+            "mean": float(np.mean(voltages)),
+            "std": float(np.std(voltages)),
+            "min": float(np.min(voltages)),
+            "max": float(np.max(voltages)),
+        },
+        "recovery_stats": recovery_stats,
+        "metadata": dict(output.metadata),
+    }
 
-    # 2. Naive Thresholding (direct voltage-to-Boolean mapping)
-    # Subsample at the same delta_t for a fair comparison
-    subsample_step = int(delta_t / DT)
-    v_subsampled = v_history[3, ::subsample_step][:len(b_phi)] 
-    b_naive = (v_subsampled >= naive_threshold).astype(int)
 
-    # --- METRIC COMPUTATION ---
-    
-    # A) Mutual Information (temporal fidelity relative to original pacemaker n1)
-    # Map pacemaker (n1) with Phi as the "ideal reference signal"
-    b_ideal_input = phi_operator(net.spikes[0], T_MAX, delta_t)
-    
-    # Ensure equal vector lengths
-    min_len = min(len(b_ideal_input), len(b_phi), len(b_naive))
-    b_ideal_input, b_phi, b_naive = b_ideal_input[:min_len], b_phi[:min_len], b_naive[:min_len]
+def compute_aligned_metrics(
+    out_a: MotorOutput,
+    out_b: MotorOutput,
+    trace_a: np.ndarray,
+    trace_b: np.ndarray,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Calcula métricas alineadas para cada motor y métricas cruzadas en el horizonte común."""
+    n_nodes, aligned_bins = trace_a.shape
+    assert trace_b.shape == (n_nodes, aligned_bins)
 
-    mi_phi = mutual_info_score(b_ideal_input, b_phi)
-    mi_naive = mutual_info_score(b_ideal_input, b_naive)
+    diff = trace_a != trace_b
+    both_active = (trace_a == 1) & (trace_b == 1)
+    union_active = (trace_a == 1) | (trace_b == 1)
 
-    # B) Dwell-Time Distribution Error (Wasserstein Distance)
-    # Compute continuous real ISIs of the integrator
-    real_dwells = calculate_dwell_times(net.spikes[3], T_MAX)
-    # Compute discrete dwell-time distributions for Phi and Naive
-    phi_dwells = calculate_boolean_dwell_times(b_phi, delta_t)
-    naive_dwells = calculate_boolean_dwell_times(b_naive, delta_t)
-    
-    # Wasserstein distance (lower is better)
-    wd_phi = wasserstein_distance(real_dwells, phi_dwells)
-    wd_naive = wasserstein_distance(real_dwells, naive_dwells)
+    hamming_distance = int(np.sum(diff))
+    hamming_rate = float(np.mean(diff)) if diff.size > 0 else 0.0
+    jaccard_phi = (
+        float(np.sum(both_active) / np.sum(union_active))
+        if np.sum(union_active) > 0
+        else 1.0
+    )
 
-    # C) Symbolic False Nearest Neighbors (Proxy: causal jitter / false positives)
-    # An FNN event occurs here when the threshold is crossed due to noise without a real causal spike.
-    # Compare discrete activations against actual spike count.
-    real_spike_count = len(net.spikes[3])
-    phi_activation_count = np.sum(b_phi)
-    naive_activation_count = np.sum(np.diff(np.concatenate(([0], b_naive))) == 1) # Count 0 -> 1 crossings
+    per_node_agreement: list[float] = []
+    per_node_jaccard: list[float] = []
+    for i in range(n_nodes):
+        agree_i = float(np.mean(trace_a[i] == trace_b[i])) if aligned_bins > 0 else 1.0
+        union_i = int(np.sum((trace_a[i] == 1) | (trace_b[i] == 1)))
+        inter_i = int(np.sum((trace_a[i] == 1) & (trace_b[i] == 1)))
+        jacc_i = float(inter_i / union_i) if union_i > 0 else 1.0
+        per_node_agreement.append(agree_i)
+        per_node_jaccard.append(jacc_i)
 
-    fnn_phi_error = abs(phi_activation_count - real_spike_count) / max(1, real_spike_count)
-    fnn_naive_error = abs(naive_activation_count - real_spike_count) / max(1, real_spike_count)
+    aligned_a = {
+        "aligned_bins": int(aligned_bins),
+        "active_fraction_aligned": float(np.mean(trace_a)) if trace_a.size > 0 else 0.0,
+        "node_active_fractions_aligned": np.mean(trace_a, axis=1).tolist(),
+    }
+    aligned_b = {
+        "aligned_bins": int(aligned_bins),
+        "active_fraction_aligned": float(np.mean(trace_b)) if trace_b.size > 0 else 0.0,
+        "node_active_fractions_aligned": np.mean(trace_b, axis=1).tolist(),
+    }
+    pair_metrics = {
+        "motors": [out_a.motor, out_b.motor],
+        "alignment_mode": "min",
+        "raw_bins": {out_a.motor: int(out_a.n_bins), out_b.motor: int(out_b.n_bins)},
+        "aligned_bins": int(aligned_bins),
+        "truncated_bins": {
+            out_a.motor: int(max(0, out_a.n_bins - aligned_bins)),
+            out_b.motor: int(max(0, out_b.n_bins - aligned_bins)),
+        },
+        "hamming_distance": hamming_distance,
+        "hamming_rate": hamming_rate,
+        "jaccard_phi": jaccard_phi,
+        "active_fraction_delta": float(
+            aligned_b["active_fraction_aligned"] - aligned_a["active_fraction_aligned"]
+        ),
+        "per_node_agreement": per_node_agreement,
+        "per_node_jaccard": per_node_jaccard,
+    }
+    return aligned_a, aligned_b, pair_metrics
 
-    return (mi_phi, mi_naive), (wd_phi, wd_naive), (fnn_phi_error, fnn_naive_error)
 
-# --- EXECUTION AND RESULT GENERATION ---
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Calcula y guarda métricas separadas para salidas LIF y FHN alineadas."
+    )
+    parser.add_argument(
+        "--lif-npz",
+        type=Path,
+        default=Path("outputs/diamond/diamond_lif_run01_active.npz"),
+        help="Ruta al archivo .npz del motor LIF.",
+    )
+    parser.add_argument(
+        "--fhn-npz",
+        type=Path,
+        default=Path("outputs/diamond/diamond_fhn_run01_active.npz"),
+        help="Ruta al archivo .npz del motor FHN.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("outputs/diamond/metrics"),
+        help="Directorio donde se guardarán los JSON separados.",
+    )
+    parser.add_argument(
+        "--tag",
+        type=str,
+        default="run01_active",
+        help="Etiqueta para nombrar metrics_lif_<tag>.json, metrics_fhn_<tag>.json y metrics_pair_<tag>.json.",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    out_lif = load_motor_output(args.lif_npz)
+    out_fhn = load_motor_output(args.fhn_npz)
+
+    aligned_lif_trace, aligned_fhn_trace = align_outputs([out_lif, out_fhn], mode="min")
+
+    metrics_lif = compute_motor_metrics(out_lif)
+    metrics_fhn = compute_motor_metrics(out_fhn)
+
+    aligned_lif, aligned_fhn, pair_metrics = compute_aligned_metrics(
+        out_a=out_lif,
+        out_b=out_fhn,
+        trace_a=aligned_lif_trace,
+        trace_b=aligned_fhn_trace,
+    )
+
+    metrics_lif["source_npz"] = str(args.lif_npz)
+    metrics_lif["aligned"] = aligned_lif
+
+    metrics_fhn["source_npz"] = str(args.fhn_npz)
+    metrics_fhn["aligned"] = aligned_fhn
+
+    pair_metrics["source_npz"] = {
+        out_lif.motor: str(args.lif_npz),
+        out_fhn.motor: str(args.fhn_npz),
+    }
+
+    lif_path = args.output_dir / f"metrics_lif_{args.tag}.json"
+    fhn_path = args.output_dir / f"metrics_fhn_{args.tag}.json"
+    pair_path = args.output_dir / f"metrics_pair_{args.tag}.json"
+
+    lif_path.write_text(json.dumps(metrics_lif, indent=2), encoding="utf-8")
+    fhn_path.write_text(json.dumps(metrics_fhn, indent=2), encoding="utf-8")
+    pair_path.write_text(json.dumps(pair_metrics, indent=2), encoding="utf-8")
+
+    print(f"Guardado LIF : {lif_path} (active_aligned={aligned_lif['active_fraction_aligned']:.4f})")
+    print(f"Guardado FHN : {fhn_path} (active_aligned={aligned_fhn['active_fraction_aligned']:.4f})")
+    print(
+        f"Guardado PAIR: {pair_path} "
+        f"(bins={pair_metrics['aligned_bins']}, hamming={pair_metrics['hamming_rate']:.4f}, "
+        f"jaccard={pair_metrics['jaccard_phi']:.4f})"
+    )
+
 
 if __name__ == "__main__":
-    print("Running comparative analysis...")
-    
-    # Base parameters
-    delta_t = 15.0 # Same as in the paper
-    lambda_p = 0.08
-    
-    (mi_phi, mi_naive), (wd_phi, wd_naive), (fnn_phi, fnn_naive) = compute_metrics_for_topology(delta_t=delta_t, lambda_p=lambda_p)
-
-    # 1. Print summary table to console for quick inspection
-    print("\n" + "="*50)
-    print(" QUANTITATIVE METRICS TABLE (Generating LaTeX...)")
-    print("="*50)
-    print(f"Metric\t\t\tPhi_Operator\tNaive Threshold")
-    print("-" * 50)
-    print(f"Mutual Info (Bits) \t{mi_phi:.4f}\t\t{mi_naive:.4f}")
-    print(f"Dwell-Time Error (W-D)\t{wd_phi:.2f}\t\t{wd_naive:.2f}")
-    print(f"Topology Error (FNN) \t{fnn_phi:.1%}\t\t{fnn_naive:.1%}")
-    print("="*50)
-
-    # 2. Automatic LaTeX table generation
-    latex_code = f"""\\begin{{table}}[ht]
-\\centering
-\\caption{{Quantitative Performance Metrics ($\\Delta t = {delta_t}ms$, Poisson Noise $\\lambda = {lambda_p}$)}}
-\\label{{tab:quantitative_metrics}}
-\\begin{{tabular}}{{@{{}}lcc@{{}}}}
-\\toprule
-\\textbf{{Metric}} & \\textbf{{$\\Phi_{{\\Delta t}}$ (Ours)}} & \\textbf{{Naive Thresholding}} \\\\ \\midrule
-Mutual Information $\\uparrow$ & {mi_phi:.4f} & {mi_naive:.4f} \\\\
-Dwell-Time Error (W.D.) $\\downarrow$ & {wd_phi:.2f} & {wd_naive:.2f} \\\\
-Topology Error (FNN Proxy) $\\downarrow$ & {fnn_phi*100:.1f}\\% & {fnn_naive*100:.1f}\\% \\\\ \\bottomrule
-\\end{{tabular}}
-\\end{{table}}
-"""
-
-    # 3. Save .tex file to results/ directory
-    results_dir = os.path.join(BASE_DIR, '..', 'results')
-    os.makedirs(results_dir, exist_ok=True)
-    tex_path = os.path.join(results_dir, 'quantitative_metrics.tex')
-    
-    with open(tex_path, 'w') as f:
-        f.write(latex_code)
-        
-    print(f"\nSuccess! LaTeX file generated at: {tex_path}")
-    print("You can include it in your document using: \\input{results/quantitative_metrics.tex}")
+    main()

@@ -14,6 +14,9 @@ env/
 dist/
 build/
 
+# Generated experiment artifacts
+outputs/
+
 # LaTeX auxiliary files (keep .tex, .bib, and generated paper PDF if desired)
 *.aux
 *.bbl
