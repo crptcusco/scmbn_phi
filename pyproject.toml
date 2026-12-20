@@ -22,4 +22,5 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["experiments"]
+include = ["cbn_neuroscience*"]
