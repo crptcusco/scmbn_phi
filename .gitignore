@@ -1,27 +1,34 @@
-# Ignore Python virtual environments
-env/
-venv/
-.venv/
-ENV/
-
-# Ignore environment files
-.env
-
-# Byte-compiled / cache
+# Byte-compiled / cache artifacts (Python 3.14 / pytest)
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# Jupyter
-.ipynb_checkpoints
-
-# Distribution / packaging
-build/
-dist/
+# Virtual environments
+.venv/
+venv/
+env/
 *.egg-info/
+dist/
+build/
 
-# OS files
+# LaTeX auxiliary files (keep .tex, .bib, and generated paper PDF if desired)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+*.nav
+*.snm
+*.vrb
+
+# OS / editor artifacts
 .DS_Store
-
-# Paper resources
-article/
+Thumbs.db
+.vscode/settings.json
