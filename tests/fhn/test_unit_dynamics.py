@@ -6,8 +6,8 @@ import os
 # Add core to path
 sys.path.append(os.path.join(os.getcwd(), 'core'))
 
-from dynamics.fhn_integrator import FHNIntegrator
-from dynamics.phi_mapping import PhiMapping
+from scmbn_phi.motors.fhn.integrator import FHNIntegrator
+from scmbn_phi.operators.phi_fhn import PhiMapping
 
 class TestDynamics(unittest.TestCase):
     def test_fhn_integrator(self):

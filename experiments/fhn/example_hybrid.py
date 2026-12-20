@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from experiments.scmbn_fnd_phi.core.dynamics.simulator import HybridSimulator
+from scmbn_phi.motors.fhn.simulator import HybridSimulator
 import os
 
 def run_example():

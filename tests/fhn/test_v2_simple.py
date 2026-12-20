@@ -4,7 +4,7 @@ import sys
 import os
 
 sys.path.append(os.path.join(os.getcwd(), 'core'))
-from dynamics.simulator import HybridSimulator
+from scmbn_phi.motors.fhn.simulator import HybridSimulator
 
 class TestSimulatorV2(unittest.TestCase):
     def test_spatial_summation(self):

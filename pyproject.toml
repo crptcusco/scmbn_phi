@@ -1,26 +1,25 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cbn_neuroscience"
+name = "scmbn-phi"
 version = "0.1.0"
-authors = [
-  { name="Jules", email="jules@example.com" },
-]
-description = "A Python package for simulating neuroscience principles based on cbnetwork."
-requires-python = ">=3.8"
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-]
+description = "Stable Attractor Fields in Stationary-Coupled Modular Boolean Networks"
+requires-python = ">=3.10"
 dependencies = [
     "numpy",
-    "matplotlib",
     "scipy",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
 ]
 
 [tool.setuptools.packages.find]
-where = ["experiments"]
-include = ["cbn_neuroscience*"]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

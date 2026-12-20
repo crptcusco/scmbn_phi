@@ -4,7 +4,7 @@ import sys
 import os
 
 sys.path.append(os.path.join(os.getcwd(), 'core'))
-from dynamics.cbn_controller import CBNController
+from scmbn_phi.motors.fhn.cbn_controller import CBNController
 
 class TestCBNController(unittest.TestCase):
     def test_spatial_summation_logic(self):

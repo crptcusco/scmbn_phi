@@ -4,8 +4,8 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'core'))
-from dynamics.fhn_integrator import FHNIntegrator
-from dynamics.simulator import HybridSimulator
+from scmbn_phi.motors.fhn.integrator import FHNIntegrator
+from scmbn_phi.motors.fhn.simulator import HybridSimulator
 
 class TestV2(unittest.TestCase):
     def test_rk4_solver(self):

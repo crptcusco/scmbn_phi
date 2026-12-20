@@ -14,7 +14,7 @@ results_dir = os.path.join(project_root, 'results')
 if core_path not in sys.path:
     sys.path.append(core_path)
 
-from dynamics.simulator import HybridSimulator
+from scmbn_phi.motors.fhn.simulator import HybridSimulator
 
 def run_diamond_case():
     """

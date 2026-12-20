@@ -1,6 +1,6 @@
 import numpy as np
-from .fhn_integrator import FHNIntegrator
-from .phi_mapping import PhiMapping
+from .integrator import FHNIntegrator
+from scmbn_phi.operators.phi_fhn import PhiMapping
 from .cbn_controller import CBNController
 
 class HybridSimulator:

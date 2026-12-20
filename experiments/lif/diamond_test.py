@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 # Path handling
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(BASE_DIR, '..'))
-from core.lif_engine import LIFNetwork, phi_operator
+from scmbn_phi.motors.lif.engine import LIFNetwork, phi_operator
 
 # --- 1. CONFIGURATION ---
 T_MAX = 600.0   # ms
