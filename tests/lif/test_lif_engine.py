@@ -30,11 +30,13 @@ def test_lif_network_instantiation_and_phi_binary():
     spikes = np.array([0.0, 1.0, 2.5, 5.0])
     sig_phi = inspect.signature(phi_operator)
     kwargs = {}
-    if "dt" in sig_phi.parameters:
-        kwargs["dt"] = 1.0
     if "t_max" in sig_phi.parameters:
         kwargs["t_max"] = 6.0
-    bins = phi_operator(spikes, **kwargs) if kwargs else phi_operator(spikes, 1.0)
+    if "delta_t" in sig_phi.parameters:
+        kwargs["delta_t"] = 1.0
+    elif "dt" in sig_phi.parameters:
+        kwargs["dt"] = 1.0
+    bins = phi_operator(spikes, **kwargs) if kwargs else phi_operator(spikes, 6.0, 1.0)
     arr = np.asarray(bins)
     assert arr.size > 0
     assert set(np.unique(arr)).issubset({0, 1, False, True})
